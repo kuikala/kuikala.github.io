@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Dual Meet Score</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --ink: #1b1f24; --muted: #6b7280; --line: #dde1e6;
+    --a: #2563eb; --a-soft: #e8efff; --b: #d9480f; --b-soft: #fff0e8; --warn: #c92a2a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111418; --card: #1a1e24; --ink: #e8eaed; --muted: #9aa3ad; --line: #2c323a;
+            --a-soft: #1b2740; --b-soft: #3a2418; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.3 -apple-system, system-ui, sans-serif; background: var(--bg); color: var(--ink);
+         padding: env(safe-area-inset-top) 8px 24px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin: 8px auto; max-width: 760px; }
+  .team { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; padding: 4px 0; }
+  .team input { width: 100%; font: inherit; font-weight: 600; padding: 8px 10px; border-radius: 8px;
+                border: 2px solid var(--line); background: var(--bg); color: var(--ink); }
+  .team.a input { border-color: var(--a); } .team.b input { border-color: var(--b); }
+  .scores { display: flex; gap: 10px; font-variant-numeric: tabular-nums; }
+  .score { text-align: center; min-width: 52px; }
+  .score b { display: block; font-size: 24px; line-height: 1.1; }
+  .score small { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+  .lanes { color: var(--muted); font-size: 12px; font-weight: 400; }
+  .status { font-size: 13px; color: var(--muted); margin-top: 6px; }
+  .status .clinch { color: var(--ink); font-weight: 600; }
+  .bar { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { font: inherit; border: 0; padding: 7px 14px; background: transparent; color: var(--ink); }
+  .seg button.on { background: var(--ink); color: var(--card); }
+  .btn { font: inherit; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--ink); }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th, td { padding: 3px 2px; text-align: center; }
+  th { font-size: 12px; font-weight: 600; }
+  th.ev, td.ev { text-align: left; width: 31%; padding-left: 4px; }
+  th .tm { display: block; font-weight: 400; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  th.la, td.la { background: var(--a-soft); } th.lb, td.lb { background: var(--b-soft); }
+  th.la { color: var(--a); } th.lb { color: var(--b); }
+  tr.ev-row td { border-top: 1px solid var(--line); }
+  td.ev .name { font-weight: 600; font-size: 14px; }
+  td.ev .g { font-size: 11px; font-weight: 700; padding: 1px 5px; border-radius: 4px; margin-right: 4px; background: var(--line); }
+  td.ev .run { display: block; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  select { width: 100%; font: inherit; font-size: 16px; font-weight: 600; text-align: center; text-align-last: center;
+           padding: 8px 0; border-radius: 7px; border: 1px solid var(--line); background: var(--card); color: var(--ink);
+           -webkit-appearance: none; appearance: none; }
+  select.dq { color: var(--muted); }
+  select.bad { border: 2px solid var(--warn); color: var(--warn); }
+  .note { max-width: 760px; margin: 4px auto; color: var(--muted); font-size: 12px; padding: 0 4px; }
+</style>
+</head>
+<body>
+
+<div class="card">
+  <div class="team a">
+    <div><input type="text" id="nameA" placeholder="Team (odd lanes)" autocomplete="off"><div class="lanes">Lanes 1 · 3 · 5</div></div>
+    <div class="scores" id="scoreA"></div>
+  </div>
+  <div class="team b">
+    <div><input type="text" id="nameB" placeholder="Team (even lanes)" autocomplete="off"><div class="lanes">Lanes 2 · 4 · 6</div></div>
+    <div class="scores" id="scoreB"></div>
+  </div>
+  <div class="status" id="status"></div>
+</div>
+
+<div class="card bar">
+  <div class="seg" id="seg">
+    <button type="button" data-v="G">Girls</button><button type="button" data-v="B">Boys</button><button type="button" data-v="both">Both</button>
+  </div>
+  <div>
+    <button type="button" class="btn" id="swap" title="Swap which team has the odd lanes">Swap lanes</button>
+    <button type="button" class="btn" id="reset">Reset</button>
+  </div>
+</div>
+
+<div class="card"><table id="grid"></table></div>
+<p class="note">Pick each lane's place (1–6) or DQ. Individual events score 6-4-3-2-1, relays 8-4-2; ties split the points of the places they cover (e.g. two 2nds in an individual event = 3.5 each, next place is 4th). 170 points per meet for girls and for boys.</p>
+
+<script>
+const EVENTS = [
+  ["200 Medley Relay", true], ["200 Free", false], ["200 IM", false], ["50 Free", false],
+  ["100 Fly", false], ["100 Free", false], ["500 Free", false], ["200 Free Relay", true],
+  ["100 Back", false], ["100 Breast", false], ["400 Free Relay", true]
+];
+const PTS = { ind: [6, 4, 3, 2, 1, 0], rel: [8, 4, 2, 0, 0, 0] };
+const TOTAL = 170;
+const KEY = "dualmeet-v1";
+const blank = () => ({ nameA: "", nameB: "", show: "both", swapped: false, marks: {} });
+let S = (() => { try { return { ...blank(), ...JSON.parse(localStorage.getItem(KEY)) }; } catch { return blank(); } })();
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+
+// lane 1-6 -> "A" or "B" (A = odd lanes unless swapped)
+const teamOf = lane => ((lane % 2 === 1) !== S.swapped) ? "A" : "B";
+const name = t => (t === "A" ? S.nameA : S.nameB) || (t === "A" ? "Team A" : "Team B");
+
+// Score one event: marks = [v lane1..lane6], v = "", "1".."6", "DQ"
+function scoreEvent(marks, relay) {
+  const pts = relay ? PTS.rel : PTS.ind;
+  const out = { A: 0, B: 0, bad: new Set(), done: marks.every(v => v !== "") };
+  const byPlace = {};
+  marks.forEach((v, i) => { if (/^\d$/.test(v)) (byPlace[v] ||= []).push(i); });
+  const taken = new Map(); // finishing position -> place value that claims it
+  for (const [p, lanes] of Object.entries(byPlace)) {
+    const start = +p - 1, k = lanes.length;
+    let sum = 0;
+    for (let j = start; j < start + k; j++) {
+      sum += pts[j] || 0;
+      if (j > 5 || (taken.has(j) && taken.get(j) !== p)) lanes.forEach(l => out.bad.add(l));
+      taken.set(j, p);
+    }
+    lanes.forEach(l => { out[teamOf(l + 1)] += sum / k; });
+  }
+  // a later place sitting inside an earlier tie's range is also bad
+  for (const [p, lanes] of Object.entries(byPlace)) {
+    const owner = taken.get(+p - 1);
+    if (owner !== p) lanes.forEach(l => out.bad.add(l));
+  }
+  out.awarded = out.A + out.B;
+  out.max = relay ? 14 : 16;
+  return out;
+}
+
+const fmt = n => (Number.isInteger(n) ? n : n.toFixed(1));
+
+function render() {
+  document.getElementById("nameA").value = S.nameA;
+  document.getElementById("nameB").value = S.nameB;
+  document.querySelectorAll("#seg button").forEach(b => b.classList.toggle("on", b.dataset.v === S.show));
+  const genders = S.show === "both" ? ["G", "B"] : [S.show];
+
+  // header
+  let h = `<tr><th class="ev">Event</th>`;
+  for (let l = 1; l <= 6; l++) {
+    const t = teamOf(l);
+    h += `<th class="l${t.toLowerCase()}">${l}<span class="tm">${esc(name(t))}</span></th>`;
+  }
+  let rows = h + "</tr>";
+
+  const tot = { G: { A: 0, B: 0, left: TOTAL }, B: { A: 0, B: 0, left: TOTAL } };
+  const evRows = [];
+  EVENTS.forEach(([evName, relay], ei) => {
+    ["G", "B"].forEach(g => {
+      const key = g + ei;
+      const marks = S.marks[key] || ["", "", "", "", "", ""];
+      const r = scoreEvent(marks, relay);
+      const T = tot[g];
+      T.A += r.A; T.B += r.B;
+      T.left -= r.done ? r.max : r.awarded;
+      if (!genders.includes(g)) return;
+      let tr = `<tr class="ev-row"><td class="ev"><span class="g">${g}</span><span class="name">${evName}</span>`
+        + `<span class="run">${r.done || r.awarded ? `${fmt(r.A)}–${fmt(r.B)} · total ${fmt(T.A)}–${fmt(T.B)}` : "&nbsp;"}</span></td>`;
+      for (let l = 1; l <= 6; l++) {
+        const v = marks[l - 1];
+        const cls = [r.bad.has(l - 1) ? "bad" : "", v === "DQ" ? "dq" : ""].join(" ");
+        tr += `<td class="l${teamOf(l).toLowerCase()}"><select data-k="${key}" data-l="${l - 1}" class="${cls}">`
+          + ["", "1", "2", "3", "4", "5", "6", "DQ"].map(o => `<option${o === v ? " selected" : ""} value="${o}">${o || "–"}</option>`).join("")
+          + `</select></td>`;
+      }
+      evRows.push(tr + "</tr>");
+    });
+  });
+  document.getElementById("grid").innerHTML = rows + evRows.join("");
+
+  // scoreboard
+  for (const t of ["A", "B"]) {
+    document.getElementById("score" + t).innerHTML = genders
+      .map(g => `<div class="score"><b>${fmt(tot[g][t])}</b><small>${g === "G" ? "Girls" : "Boys"}</small></div>`).join("");
+  }
+  document.getElementById("status").innerHTML = genders.map(g => {
+    const T = tot[g], lead = Math.abs(T.A - T.B), leader = T.A > T.B ? "A" : "B";
+    let s = `${g === "G" ? "Girls" : "Boys"}: ${fmt(T.left)} pts left`;
+    if (T.left === 0 && T.A === T.B) s += ` · <span class="clinch">tie</span>`;
+    else if (T.A !== T.B && lead > T.left) s += ` · <span class="clinch">${esc(name(leader))} ${T.left === 0 ? "wins" : "clinched"}</span>`;
+    return s;
+  }).join("<br>");
+}
+
+function esc(s) { return s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+document.getElementById("grid").addEventListener("change", e => {
+  const sel = e.target; if (sel.tagName !== "SELECT") return;
+  const m = S.marks[sel.dataset.k] ||= ["", "", "", "", "", ""];
+  m[+sel.dataset.l] = sel.value;
+  save(); render();
+});
+for (const t of ["A", "B"]) {
+  document.getElementById("name" + t).addEventListener("input", e => {
+    S["name" + t] = e.target.value; save();
+    const active = document.activeElement; render(); active.focus();
+  });
+}
+document.getElementById("seg").addEventListener("click", e => {
+  if (!e.target.dataset.v) return; S.show = e.target.dataset.v; save(); render();
+});
+document.getElementById("swap").addEventListener("click", () => { S.swapped = !S.swapped; save(); render(); });
+document.getElementById("reset").addEventListener("click", () => {
+  if (confirm("Clear all places? Team names stay.")) { S.marks = {}; save(); render(); }
+});
+render();
+</script>
+</body>
+</html>
