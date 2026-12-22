@@ -50,6 +50,16 @@
            -webkit-appearance: none; appearance: none; }
   select.dq { color: var(--muted); }
   select.bad { border: 2px solid var(--warn); color: var(--warn); }
+  .seg button:disabled { opacity: .45; }
+  th.pl { font-size: 13px; }
+  .pick { display: flex; flex-direction: column; gap: 3px; }
+  .pick button { font: inherit; font-size: 13px; font-weight: 700; min-height: 32px; padding: 4px 0; border-radius: 7px;
+                 border: 2px solid var(--line); background: var(--card); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pick button.ta { color: var(--a); border-color: var(--a-soft); }
+  .pick button.tb { color: var(--b); border-color: var(--b-soft); }
+  .pick button.ta.on { background: var(--a); border-color: var(--a); color: #fff; }
+  .pick button.tb.on { background: var(--b); border-color: var(--b); color: #fff; }
+  .pick button.bad { border-color: var(--warn); }
   .note { max-width: 760px; margin: 4px auto; color: var(--muted); font-size: 12px; padding: 0 4px; }
 </style>
 </head>
@@ -57,11 +67,11 @@
 
 <div class="card">
   <div class="team a">
-    <div><input type="text" id="nameA" placeholder="Team (odd lanes)" autocomplete="off"><div class="lanes">Lanes 1 · 3 · 5</div></div>
+    <div><input type="text" id="nameA" placeholder="Team (odd lanes)" autocomplete="off"><div class="lanes" id="lanesA">Lanes 1 · 3 · 5</div></div>
     <div class="scores" id="scoreA"></div>
   </div>
   <div class="team b">
-    <div><input type="text" id="nameB" placeholder="Team (even lanes)" autocomplete="off"><div class="lanes">Lanes 2 · 4 · 6</div></div>
+    <div><input type="text" id="nameB" placeholder="Team (even lanes)" autocomplete="off"><div class="lanes" id="lanesB">Lanes 2 · 4 · 6</div></div>
     <div class="scores" id="scoreB"></div>
   </div>
   <div class="status" id="status"></div>
@@ -71,6 +81,9 @@
   <div class="seg" id="seg">
     <button type="button" data-v="G">Girls</button><button type="button" data-v="B">Boys</button><button type="button" data-v="both">Both</button>
   </div>
+  <div class="seg" id="mode" title="Pick before the meet; Reset to change">
+    <button type="button" data-m="lanes">Lanes</button><button type="button" data-m="team">By team</button>
+  </div>
   <div>
     <button type="button" class="btn" id="swap" title="Swap which team has the odd lanes">Swap lanes</button>
     <button type="button" class="btn" id="reset">Reset</button>
@@ -78,7 +91,7 @@
 </div>
 
 <div class="card"><table id="grid"></table></div>
-<p class="note">Pick each lane's place (1–6) or DQ. Individual events score 6-4-3-2-1, relays 8-4-2; ties split the points of the places they cover (e.g. two 2nds in an individual event = 3.5 each, next place is 4th). 170 points per meet for girls and for boys.</p>
+<p class="note" id="note">Pick each lane's place (1–6) or DQ. Individual events score 6-4-3-2-1, relays 8-4-2; ties split the points of the places they cover (e.g. two 2nds in an individual event = 3.5 each, next place is 4th). 170 points per meet for girls and for boys.</p>
 
 <script>
 const EVENTS = [
@@ -89,13 +102,47 @@ const EVENTS = [
 const PTS = { ind: [6, 4, 3, 2, 1, 0], rel: [8, 4, 2, 0, 0, 0] };
 const TOTAL = 170;
 const KEY = "dualmeet-v1";
-const blank = () => ({ nameA: "", nameB: "", show: "both", swapped: false, marks: {} });
+const blank = () => ({ nameA: "", nameB: "", show: "both", swapped: false, mode: "lanes", marks: {}, places: {} });
 let S = (() => { try { return { ...blank(), ...JSON.parse(localStorage.getItem(KEY)) }; } catch { return blank(); } })();
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 
 // lane 1-6 -> "A" or "B" (A = odd lanes unless swapped)
 const teamOf = lane => ((lane % 2 === 1) !== S.swapped) ? "A" : "B";
 const name = t => (t === "A" ? S.nameA : S.nameB) || (t === "A" ? "Team A" : "Team B");
+const hasData = () => Object.values(S.marks).some(m => m.some(v => v)) || Object.values(S.places).some(m => m.some(v => v));
+
+// Short team labels for the place buttons: first initial, then all initials,
+// then more letters of the last word, until the two teams differ.
+function abbr(n, level) {
+  const w = n.trim().split(/\s+/).filter(Boolean);
+  if (!w.length) return "";
+  const ini = w.map(x => x[0].toUpperCase());
+  if (level === 0) return ini[0];
+  if (level === 1) return ini.join("");
+  const last = w[w.length - 1];
+  return ini.slice(0, -1).join("") + last[0].toUpperCase() + last.slice(1, level).toLowerCase();
+}
+function shorts() {
+  const a = name("A"), b = name("B");
+  for (let l = 0; l < Math.max(a.length, b.length) + 1; l++) {
+    const x = abbr(a, l), y = abbr(b, l);
+    if (x && y && x !== y) return { A: x, B: y };
+  }
+  return { A: "A", B: "B" };
+}
+
+// "By team" mode: places = [team for 1st..6th], each "", "A" or "B". No ties here.
+// A team can only take 3 places (3 lanes each); more than that is flagged.
+function scorePlaces(places, relay) {
+  const pts = relay ? PTS.rel : PTS.ind;
+  const out = { A: 0, B: 0, bad: new Set(), done: places.every(v => v !== "") };
+  const count = { A: 0, B: 0 };
+  places.forEach((t, i) => { if (t) { out[t] += pts[i]; count[t]++; } });
+  places.forEach((t, i) => { if (t && count[t] > 3) out.bad.add(i); });
+  out.awarded = out.A + out.B;
+  out.max = relay ? 14 : 16;
+  return out;
+}
 
 // Score one event: marks = [v lane1..lane6], v = "", "1".."6", "DQ"
 function scoreEvent(marks, relay) {
@@ -130,11 +177,26 @@ function render() {
   document.getElementById("nameA").value = S.nameA;
   document.getElementById("nameB").value = S.nameB;
   document.querySelectorAll("#seg button").forEach(b => b.classList.toggle("on", b.dataset.v === S.show));
+  const team = S.mode === "team", locked = hasData();
+  document.querySelectorAll("#mode button").forEach(b => {
+    b.classList.toggle("on", b.dataset.m === S.mode);
+    b.disabled = locked && b.dataset.m !== S.mode;
+  });
+  document.getElementById("swap").hidden = team;
+  document.getElementById("lanesA").textContent = team ? "" : (S.swapped ? "Lanes 2 · 4 · 6" : "Lanes 1 · 3 · 5");
+  document.getElementById("lanesB").textContent = team ? "" : (S.swapped ? "Lanes 1 · 3 · 5" : "Lanes 2 · 4 · 6");
+  document.getElementById("nameA").placeholder = team ? "Team A" : "Team (odd lanes)";
+  document.getElementById("nameB").placeholder = team ? "Team B" : "Team (even lanes)";
+  document.getElementById("note").textContent = team
+    ? "Tap the team that took each place; tap again to clear. Individual events score 6-4-3-2-1, relays 8-4-2. No ties in this mode (use Lanes for a meet with ties). 170 points per meet for girls and for boys."
+    : "Pick each lane's place (1–6) or DQ. Individual events score 6-4-3-2-1, relays 8-4-2; ties split the points of the places they cover (e.g. two 2nds in an individual event = 3.5 each, next place is 4th). 170 points per meet for girls and for boys.";
+  const ab = shorts();
   const genders = S.show === "both" ? ["G", "B"] : [S.show];
 
   // header
   let h = `<tr><th class="ev">Event</th>`;
-  for (let l = 1; l <= 6; l++) {
+  if (team) ["1st", "2nd", "3rd", "4th", "5th", "6th"].forEach(p => { h += `<th class="pl">${p}</th>`; });
+  else for (let l = 1; l <= 6; l++) {
     const t = teamOf(l);
     h += `<th class="l${t.toLowerCase()}">${l}<span class="tm">${esc(name(t))}</span></th>`;
   }
@@ -145,15 +207,20 @@ function render() {
   EVENTS.forEach(([evName, relay], ei) => {
     ["G", "B"].forEach(g => {
       const key = g + ei;
-      const marks = S.marks[key] || ["", "", "", "", "", ""];
-      const r = scoreEvent(marks, relay);
+      const marks = (team ? S.places[key] : S.marks[key]) || ["", "", "", "", "", ""];
+      const r = team ? scorePlaces(marks, relay) : scoreEvent(marks, relay);
       const T = tot[g];
       T.A += r.A; T.B += r.B;
       T.left -= r.done ? r.max : r.awarded;
       if (!genders.includes(g)) return;
       let tr = `<tr class="ev-row"><td class="ev"><span class="g">${g}</span><span class="name">${evName}</span>`
         + `<span class="run">${r.done || r.awarded ? `${fmt(r.A)}–${fmt(r.B)} · total ${fmt(T.A)}–${fmt(T.B)}` : "&nbsp;"}</span></td>`;
-      for (let l = 1; l <= 6; l++) {
+      if (team) for (let p = 0; p < 6; p++) {
+        tr += `<td><div class="pick">` + ["A", "B"].map(t =>
+          `<button type="button" data-k="${key}" data-p="${p}" data-t="${t}" class="t${t.toLowerCase()}${marks[p] === t ? " on" : ""}${r.bad.has(p) && marks[p] === t ? " bad" : ""}" title="${esc(name(t))}">${esc(ab[t])}</button>`).join("")
+          + `</div></td>`;
+      }
+      else for (let l = 1; l <= 6; l++) {
         const v = marks[l - 1];
         const cls = [r.bad.has(l - 1) ? "bad" : "", v === "DQ" ? "dq" : ""].join(" ");
         tr += `<td class="l${teamOf(l).toLowerCase()}"><select data-k="${key}" data-l="${l - 1}" class="${cls}">`
@@ -187,6 +254,16 @@ document.getElementById("grid").addEventListener("change", e => {
   m[+sel.dataset.l] = sel.value;
   save(); render();
 });
+document.getElementById("grid").addEventListener("click", e => {
+  const b = e.target.closest("button[data-p]"); if (!b) return;
+  const m = S.places[b.dataset.k] ||= ["", "", "", "", "", ""];
+  m[+b.dataset.p] = m[+b.dataset.p] === b.dataset.t ? "" : b.dataset.t;
+  save(); render();
+});
+document.getElementById("mode").addEventListener("click", e => {
+  const m = e.target.dataset.m; if (!m || m === S.mode || hasData()) return;
+  S.mode = m; save(); render();
+});
 for (const t of ["A", "B"]) {
   document.getElementById("name" + t).addEventListener("input", e => {
     S["name" + t] = e.target.value; save();
@@ -198,7 +275,7 @@ document.getElementById("seg").addEventListener("click", e => {
 });
 document.getElementById("swap").addEventListener("click", () => { S.swapped = !S.swapped; save(); render(); });
 document.getElementById("reset").addEventListener("click", () => {
-  if (confirm("Clear all places? Team names stay.")) { S.marks = {}; save(); render(); }
+  if (confirm("Clear all places? Team names stay.")) { S.marks = {}; S.places = {}; save(); render(); }
 });
 render();
 </script>
